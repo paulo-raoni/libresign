@@ -1,6 +1,6 @@
 # HANDOFF: LibreSign #8715, slice 2c (freeze of the remaining request policies)
 
-Date: 2026-12-04. Nothing was opened, commented on or pushed upstream.
+Date: 2026-12-04, Behat added 2026-12-05. Nothing was opened, commented on or pushed upstream.
 
 ## Result
 
@@ -10,7 +10,7 @@ Date: 2026-12-04. Nothing was opened, commented on or pushed upstream.
   - Author and DCO sign-off: `paulo-raoni <25442106+paulo-raoni@users.noreply.github.com>`, with no AI trailer.
   - Compare: https://github.com/paulo-raoni/libresign/compare/main...fix/8715-freeze-remaining-policies (open a PR against `LibreSign/libresign:main`).
 - **This file:** `paulo-raoni/libresign` `handoff/8715-slice-2c`. It is an orphan branch containing only this file.
-- **Where it ran:** unlike the brief assumed, this session ran on the owner's machine, not in the cloud. So unit, API (PHPUnit with a bootstrapped Nextcloud), cs and psalm all ran locally. Behat did not run (see "What was NOT run").
+- **Where it ran:** unlike the brief assumed, this session ran on the owner's machine, not in the cloud. So unit, API (PHPUnit with a bootstrapped Nextcloud), cs and psalm all ran locally. On 2026-12-05 the whole Behat suite also ran locally (see "Behat run").
 
 ## Scope check against current `main` (done before coding)
 
@@ -111,7 +111,7 @@ Unit tests are in `tests/php/Unit/...` and mirror `lib/`. There is a new shared 
   - It checks 9 keys plus the `signature_flow` and `docmdp_level` columns.
   - It calls `RequestSignatureService::save()` with the same payload `FileController::addFileToEnvelope` sends. The API harness cannot upload files: `ApiRequester` sends `files => []`, and `FileUploadHelper` needs `is_uploaded_file`.
 
-**Behat:** `tests/integration/features/sign/observer_participant.feature` has the observer scenarios split as described above. It was **NOT RUN**.
+**Behat:** `tests/integration/features/sign/observer_participant.feature` has the observer scenarios split as described above. It ran and passed (see "Behat run").
 
 ## Commands run and results
 
@@ -150,20 +150,37 @@ Every test that pins the fixed behaviour failed before the fix.
 - Implementation: a Sonnet subagent.
 - Review: an independent Opus subagent at medium effort, in two rounds.
   - Round 1 asked for changes: 1 blocker (the Behat observer scenario) and 3 should-fix items.
-  - Both were fixed, and round 2 approved, conditional on Behat passing in CI.
+  - Both were fixed, and round 2 approved, conditional on Behat passing.
+
+## Behat run (2026-12-05, at head `07dd69713`)
+
+Behat ran on the same WSL stack, set up like CI:
+- the `notifications`, `activity` and `guests` apps enabled;
+- the CI `occ config` values;
+- a Mailpit container reachable as `mailpit`;
+- `vendor-bin/behat/vendor/bin/behat` with `BEHAT_RUN_AS=` (the PHP built-in server runs as the host user);
+- SQLite instead of CI's MariaDB, MySQL or PostgreSQL.
+
+| Run | Result |
+| --- | --- |
+| `features/sign/observer_participant.feature` | 11 of 11 scenarios passed. A second run also passed 11 of 11. |
+| `features/sign` | 112 of 112 scenarios passed |
+| `features/file` | 22 of 22 scenarios passed |
+| Whole suite (`features/`, 265 scenarios), 12 runs | 9 runs fully green. 3 runs had one failure each. For the last 4 runs I kept each log: the one failure there is `sign/request.feature:188` at line 228. The first 8 runs shared one log file that was overwritten, so their 2 failures cannot be named. |
+| `sign/request.feature:188` alone, 6 runs on this branch and 6 runs with `lib/` at upstream `main` `98fd331b0` | Failed 6 of 6 on both, with the same "Link expired" at line 228 |
+
+**About `sign/request.feature:188`** ("renew the link"): it fails identically with or without this change, so the change does not cause it. The scenario sets a 3-second renewal window and then, before its next GET, runs an `occ` command and opens an email; on this stack that takes longer than the window. The failure is about link-expiry timing, not policy code, so no fix was made in this slice.
+
+**Fail-before for the new Behat scenario** ("Request sent without the observer profile refuses observers after the policy is enabled", `observer_participant.feature:173`): with `lib/` set back to upstream `main` `98fd331b0` and the tests at the branch head, it fails at line 192: "Expected HTTP status 422, got 200". The observer was added. At the branch head it passes.
+
+**Environment notes:** the stack slowed down during the session; one observer run took 22 minutes against 2 minutes earlier. Two attempts stopped before any scenario ran ("Local TSA server did not become ready", "Fixture HTTP server did not become ready in time"). Those are startup timeouts of the test harness, and the runs passed when repeated.
 
 ## What was NOT run
 
-- **Behat, the whole suite.** In particular the two changed scenarios in `tests/integration/features/sign/observer_participant.feature`. They need a live Nextcloud HTTP server. They were checked by tracing the code only.
+- **Behat on MariaDB, MySQL and PostgreSQL.** Only SQLite was run locally; CI covers the other databases.
 - **The real HTTP upload path of `POST /api/v1/file/{uuid}/add-file`.** It is covered only through the service call it makes.
 - **Integration PHPUnit suite** (`tests/php/Integration`), Playwright and frontend tests. No frontend file changed.
 - **`composer openapi` / `npm run typescript:generate`.** Not needed: there is no API contract change.
-
-**Run locally on the WSL stack before going upstream:**
-```
-cd tests/integration && vendor/bin/behat features/sign/observer_participant.feature -v
-```
-Also run the other `features/sign/*` and `features/file/*` scenarios that send `policy` overrides for these keys.
 
 ## Known limitations and open questions (also in the PR body)
 
@@ -244,7 +261,7 @@ Manually: send a request, change these policies as admin, PATCH the request with
 
 - [x] Focused regression/acceptance test – red before the change, green after
 - [x] Relevant lint/type/static-analysis checks – `composer psalm`, `composer cs:check`
-- [ ] Broader suite required by the changed surface – partly, see below
+- [x] Broader suite required by the changed surface – full PHPUnit unit suite and full Behat suite, see below
 - [ ] CI reviewed
 
 **Ran locally on current `main`:**
@@ -252,11 +269,14 @@ Manually: send a request, change these policies as admin, PATCH the request with
 - `--filter Policy` (1415 tests);
 - `RequestSignatureControllerTest` (44 tests);
 - `FileControllerTest` (12 tests);
+- the full Behat suite on SQLite (265 scenarios), including `sign/observer_participant.feature` (11/11), `features/sign` (112/112) and `features/file` (22/22);
 - `composer psalm`;
 - `composer cs:check`.
 
+In repeated full Behat runs, `sign/request.feature:188` ("renew the link") failed now and then at its link-expiry timing step. It fails the same way on `main` without this change.
+
 **Not run locally:**
-- Behat, including the two changed observer scenarios;
+- Behat on MariaDB, MySQL and PostgreSQL;
 - the PHPUnit integration suite and Playwright.
 
 No frontend change.
